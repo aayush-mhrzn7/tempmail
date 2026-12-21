@@ -1,0 +1,17 @@
+{
+  "name": "temp-mail",
+  "main": "src/index.js",
+  "compatibility_date": "2025-01-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "vars": {
+    // The domain you enabled Email Routing on.
+    "DOMAIN": "example.com"
+  },
+  "d1_databases": [
+    // Paste the database_id printed by `npx wrangler d1 create temp-mail`.
+    { "binding": "DB", "database_name": "temp-mail", "database_id": "REPLACE_ME" }
+  ],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "temp-mail" }],
+  // Hourly cleanup of expired mail.
+  "triggers": { "crons": ["0 * * * *"] }
+}
