@@ -1,84 +1,122 @@
 # Temp Mail
 
-A disposable email service on Cloudflare. Any address `anything@yourdomain.com` receives mail, and mail is deleted after 24 hours.
+A self-hosted disposable email service. Any address `anything@yourdomain.com` receives mail, and mail is deleted after 24 hours.
 
-- **Email Routing** catch-all sends every incoming email to the Worker.
-- **Worker** ([src/index.js](src/index.js)) stores the raw email in **R2** and the metadata in **D1**, serves the API, and runs an hourly cron that deletes expired mail.
-- **Frontend** ([public/index.html](public/index.html)) is a single static page served by the same Worker.
+- **Backend** ([backend/app](backend/app)): FastAPI. One process runs the web API and an SMTP server (aiosmtpd) that accepts mail for your domain only. Mail is stored in SQLite and a background task deletes expired mail every 10 minutes.
+- **Frontend** ([frontend](frontend)): React + TypeScript + Vite. It is built into static files and served by FastAPI.
+- **Docker Compose** runs the app plus Caddy, which handles HTTPS.
 
-## Prerequisites
+## Deploy on a VPS
 
-- A Cloudflare account (the free plan is enough).
-- A domain whose DNS is on Cloudflare. Email Routing only works for domains in your Cloudflare account. Use a domain (or subdomain) that you don't use for real email, because the catch-all takes all of its mail.
-- Node.js 18 or newer.
+### 1. Check that inbound port 25 is open
 
-## Deploy
+Many providers block port 25. Check your provider's docs, or ask them to unblock it. Open ports 25, 80 and 443 in the VPS firewall.
+
+### 2. DNS records
+
+Example for domain `example.com` with the site at `mail.example.com` and the server at `203.0.113.10`:
+
+| Type | Name | Value |
+|---|---|---|
+| A | `mail.example.com` | `203.0.113.10` |
+| MX | `example.com` | `mail.example.com` (priority 10) |
+
+The MX record sends all mail for `example.com` to this server. Use a domain you don't use for real email. You can also use a subdomain: set `DOMAIN=tmp.example.com` and add the MX record on `tmp.example.com`.
+
+If the domain is on Cloudflare, set the `mail` A record to **DNS only** (grey cloud). Cloudflare's proxy doesn't pass SMTP.
+
+### 3. Run it
 
 ```bash
-npm install
-npx wrangler login
-
-# 1. Create the database and the bucket
-npx wrangler d1 create temp-mail      # copy the printed database_id into wrangler.jsonc
-npx wrangler r2 bucket create temp-mail
-
-# 2. Edit wrangler.jsonc: set "DOMAIN" to your domain and "database_id" to the value from step 1
-
-# 3. Create the table and deploy
-npm run db:init
-npm run deploy
+git clone https://github.com/aayush-mhrzn7/tempmail.git
+cd tempmail
+cp .env.example .env    # set DOMAIN and SITE_ADDRESS
+docker compose up -d --build
 ```
 
-R2 must be enabled once on your account (Dashboard → R2 → Purchase/Enable, free tier). Wrangler will tell you if it isn't.
+Open `https://mail.example.com`. Caddy gets the HTTPS certificate on first start, which can take a minute. Send an email to the address shown on the page and it should appear within a few seconds.
 
-### Connect email to the Worker
+Useful commands:
 
-1. Dashboard → your domain → **Email** → **Email Routing** → **Get started / Enable**. Accept the MX and TXT records it offers to add.
-2. **Routing rules** → **Catch-all address** → Edit → Action **Send to a Worker** → Destination **temp-mail** → Save, and make sure the catch-all is **enabled**.
-3. Open the Worker URL that `npm run deploy` printed (`https://temp-mail.<you>.workers.dev`), copy the address, and send it an email from Gmail or similar. It should appear within a few seconds.
+```bash
+docker compose logs -f app          # watch incoming mail and errors
+git pull && docker compose up -d --build   # update
+```
 
-### Optional: serve the site on your own domain
-
-Dashboard → Workers & Pages → temp-mail → Settings → **Domains & Routes** → Add → Custom domain, for example `mail.yourdomain.com`.
-
-### Optional: safety net for storage
-
-Dashboard → R2 → temp-mail → Settings → **Object lifecycle rules** → delete objects after 2 days. This removes any raw email left behind if a D1 write ever fails.
+Mail is stored in the `mail-data` Docker volume.
 
 ## Local development
 
+### Receive real email on your laptop (Cloudflare, no VPS)
+
+Mail flow: sender → Cloudflare Email Routing (catch-all) → Email Worker ([email-worker](email-worker)) → Cloudflare Tunnel → FastAPI on your laptop.
+
+Requirements: the domain is on Cloudflare and is **not** used for real email (Email Routing replaces its MX records, and catch-all rules only work on the apex domain). Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) and Node.js (for `npx wrangler`).
+
+1. Make a shared secret: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`
+2. Start the backend and frontend (see below), with `DOMAIN=aayushmaharjan.com INGEST_SECRET=<secret>`.
+3. Expose the backend through a tunnel:
+   ```bash
+   cloudflared tunnel login
+   cloudflared tunnel create temp-mail
+   cloudflared tunnel route dns temp-mail tempmail.aayushmaharjan.com
+   cloudflared tunnel run --url http://localhost:8000 temp-mail
+   ```
+   Check: `curl https://tempmail.aayushmaharjan.com/api/config`
+4. Deploy the Email Worker:
+   ```bash
+   cd email-worker
+   npx wrangler login
+   npx wrangler deploy
+   npx wrangler secret put INGEST_SECRET    # paste the same secret
+   ```
+5. Dashboard → aayushmaharjan.com → **Email Routing** → enable it and accept the DNS records. Then **Routing rules** → **Catch-all address** → action **Send to a Worker** → `temp-mail-forwarder` → save and enable.
+6. Open http://localhost:5173, copy the address and send it an email (or sign up somewhere with it).
+
+The backend and the tunnel must be running, or senders get a bounce. Debug with `npx wrangler tail` in `email-worker/` and the uvicorn output. A bounce saying `(401)` means the secrets don't match.
+
+### Run the app
+Backend (Python 3.12+):
+
 ```bash
-npm run db:init:local
-npm run dev
+cd backend
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+DOMAIN=example.com uvicorn app.main:app --reload    # web on :8000, SMTP on :2525
 ```
 
-Simulate an incoming email:
+Frontend, in a second terminal:
 
 ```bash
-cat > test.eml <<'EOF'
-From: Alice <alice@sender.com>
-To: test@example.com
-Subject: Hello
-Content-Type: text/plain
-
-It works.
-EOF
-curl -X POST 'http://localhost:8787/cdn-cgi/handler/email?from=alice@sender.com&to=test@example.com' --data-binary @test.eml
+cd frontend
+npm install
+npm run dev    # http://localhost:5173, API calls go to :8000
 ```
 
-Then open http://localhost:8787, choose custom name `test`, and the email shows up. (`DOMAIN` in `wrangler.jsonc` must match the domain in `to=`.)
+Send a test email:
+
+```bash
+python3 -c "import smtplib; smtplib.SMTP('localhost', 2525).sendmail('alice@sender.com', ['test@example.com'], 'Subject: Hello\n\nIt works.')"
+```
+
+On the page, type `test` in **Custom name**, click **Use**, and the email shows up.
+
+Parsing and storage checks: `cd backend && python3 test_storage.py`.
 
 ## API
 
 | Route | Returns |
 |---|---|
 | `GET /api/config` | `{ domain, ttlMs }` |
-| `GET /api/inbox/:address` | latest 50 messages for the address |
-| `GET /api/message/:id` | parsed message: from, subject, text, html, attachment list |
-| `GET /api/message/:id/attachment/:index` | attachment download |
+| `GET /api/inbox/{address}` | latest 50 messages for the address |
+| `GET /api/message/{id}` | parsed message: from, subject, date, text, html, attachment list |
+| `GET /api/message/{id}/attachment/{index}` | attachment download |
+| `POST /api/ingest` | raw email from the Email Worker; needs the `x-ingest-secret` header |
 
 ## Notes
 
-- Inboxes are public: anyone who knows or guesses an address can read it. Random addresses are 10 characters long; custom names are easy to guess.
+- Inboxes are public: anyone who knows or guesses an address can read it. Random addresses are 10 characters; custom names are easy to guess.
 - HTML email is shown in a sandboxed iframe with a CSP that blocks scripts and remote images.
-- Messages over 5 MB are rejected. There is no outbound mail.
+- Messages over 5 MB are rejected. Mail for other domains is refused, and nothing is ever sent out.
+- Incoming SMTP has no STARTTLS, so mail arrives unencrypted between the sender and your server. Senders still deliver it.
+- Run uvicorn with one worker. A second worker would try to start a second SMTP server on the same port.

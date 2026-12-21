@@ -1,12 +1,15 @@
-# Dependencies
+# Dependencies and builds
 node_modules/
+dist/
+__pycache__/
+.venv/
 
-# Wrangler local state and secrets
-.wrangler/
-.dev.vars
-.dev.vars.*
+# Secrets and local data
 .env
 .env.*
+!.env.example
+*.db
+*.db-*
 
 # Local test emails
 *.eml

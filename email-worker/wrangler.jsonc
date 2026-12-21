@@ -1,0 +1,10 @@
+{
+  "name": "temp-mail-forwarder",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    // Public URL of your local app through the Cloudflare Tunnel.
+    "INGEST_URL": "https://tempmail.aayushmaharjan.com/api/ingest"
+  }
+  // INGEST_SECRET is set with: npx wrangler secret put INGEST_SECRET
+}
