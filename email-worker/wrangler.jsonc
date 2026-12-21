@@ -2,6 +2,8 @@
   "name": "temp-mail-forwarder",
   "main": "index.js",
   "compatibility_date": "2026-12-01",
+  // Email Workers are reached by Email Routing only, so no public workers.dev URL.
+  "workers_dev": false,
   "vars": {
     // Public URL of the backend on the VPS, through its Cloudflare Tunnel.
     "INGEST_URL": "https://tempmail-api.aayushmaharjan.com/api/ingest"
