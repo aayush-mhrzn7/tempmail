@@ -1,5 +1,7 @@
 """Parse raw emails with the standard library."""
 
+import html
+import re
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -39,6 +41,15 @@ def to_json(msg: EmailMessage) -> dict:
             for p in attachments(msg)
         ],
     }
+
+
+def snippet(msg: EmailMessage) -> str:
+    """First 200 characters of the body as plain text, for the list preview."""
+    text = _body(msg, "plain")
+    if text is None:
+        text = re.sub(r"(?is)<(style|script|head)\b.*?</\1>|<[^>]+>", " ", _body(msg, "html") or "")
+        text = html.unescape(text)
+    return " ".join(text.split())[:200]
 
 
 def _body(msg: EmailMessage, kind: str) -> str | None:

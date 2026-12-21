@@ -4,6 +4,8 @@ services:
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TTL_HOURS: ${TTL_HOURS:-24}
       INGEST_SECRET: ${INGEST_SECRET:-}
     ports:

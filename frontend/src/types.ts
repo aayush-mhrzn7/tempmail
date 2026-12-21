@@ -10,9 +10,13 @@ export interface Inbox {
 
 export interface Summary {
   id: string
-  sender: string
-  subject: string
+  // Only in the All mail list.
+  address?: string
+  sender: string | null
+  subject: string | null
+  snippet: string | null
   received_at: number
+  labels: string[]
 }
 
 export interface Message {
@@ -22,4 +26,20 @@ export interface Message {
   text: string | null
   html: string | null
   attachments: { filename: string | null; size: number }[]
+}
+
+export interface User {
+  id: string
+  email: string
+}
+
+export interface Address {
+  address: string
+  created_at: number
+}
+
+export interface Label {
+  id: string
+  name: string
+  color: string
 }
