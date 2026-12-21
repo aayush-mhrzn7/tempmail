@@ -6,7 +6,7 @@
   "workers_dev": false,
   "vars": {
     // Public URL of the backend on the VPS, through its Cloudflare Tunnel.
-    "INGEST_URL": "https://tempmail-api.aayushmaharjan.com/api/ingest"
+    "INGEST_URL": "https://tempmail.aayushmaharjan.com/api/ingest"
   }
   // INGEST_SECRET is set with: npx wrangler secret put INGEST_SECRET
 }

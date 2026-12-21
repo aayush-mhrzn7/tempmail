@@ -1,5 +1,5 @@
-# Backend only, reached through a Cloudflare Tunnel. No ports are opened on the server.
-# The frontend runs on Vercel and forwards /api to this backend (frontend/vercel.json).
+# The whole app (API and the built React UI) at https://tempmail.aayushmaharjan.com, reached through a
+# Cloudflare Tunnel. No ports are opened on the server.
 # Mail arrives from the Cloudflare Email Worker at /api/ingest, so port 25 is not needed.
 #   docker compose -f docker-compose.vps.yml up -d --build
 services:
