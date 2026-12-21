@@ -1,22 +1,18 @@
-# 1. Build the React app
-FROM node:24-alpine AS frontend
+# 1. Build the Next.js app
+FROM node:24-slim AS build
 WORKDIR /app
-COPY frontend/package*.json ./
-RUN npm install
-COPY frontend/ ./
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
 RUN npm run build
 
-# 2. Run FastAPI (web + SMTP) and serve the built app
-FROM python:3.12-slim
+# 2. Run the standalone server
+FROM node:24-slim
 WORKDIR /app
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY backend/app ./app
-COPY --from=frontend /app/dist ./static
-
-RUN useradd --system --uid 1000 app && mkdir /data && chown app /data
-USER app
-ENV DB_PATH=/data/mail.db STATIC_DIR=/app/static SMTP_PORT=2525 PYTHONUNBUFFERED=1
-EXPOSE 8000 2525
-# One worker only: the SMTP server runs inside the app process.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENV NODE_ENV=production DB_PATH=/data/mail.db PORT=3000 HOSTNAME=0.0.0.0 NODE_OPTIONS=--disable-warning=ExperimentalWarning
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
+RUN mkdir /data && chown node /data
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
