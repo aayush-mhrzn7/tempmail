@@ -168,6 +168,27 @@ button.avatar:hover { box-shadow: 0 0 0 4px var(--hover); }
 .auth-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
 .guest-link { align-self: center; color: #5f6368; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 
+/* Skeleton loaders: gray shapes with a light sweep while data loads. */
+.bone { display: block; flex: none; max-width: 100%; border-radius: 6px; background: linear-gradient(90deg, #eceff3 25%, #f6f8fb 50%, #eceff3 75%) 0 0 / 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
+.bone.round { border-radius: 50%; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+.message-list.skeleton li { gap: 14px; padding-right: 0; }
+.message-list.skeleton li:hover { box-shadow: none; }
+.message-list.skeleton .row { padding-left: 4px; }
+.message-list.skeleton .row > :last-child { justify-self: end; }
+.message-skeleton { display: flex; flex-direction: column; gap: 20px; padding: 16px 0 0 56px; }
+.message-skeleton .from { margin: 0; }
+.from-lines, .body-lines, .address-bones { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.body-lines { gap: 12px; }
+.app.skeleton .topbar { gap: 16px; padding-left: 20px; }
+.search-bone { flex: 1; max-width: 720px; margin-left: 40px; }
+.search-bone .bone { border-radius: 24px; }
+.app.skeleton .sidebar { gap: 14px; padding-left: 8px; }
+.app.skeleton .sidebar > .bone { border-radius: 16px; margin: 8px 0 8px 0; }
+.nav-bone { display: flex; align-items: center; gap: 18px; padding-left: 18px; }
+.app.skeleton .toolbar { gap: 20px; padding-left: 18px; }
+
 @media (max-width: 760px) {
   .app, .app.collapsed { grid-template: auto auto 1fr / 1fr; }
   .collapsed .sidebar { display: none; }
@@ -187,4 +208,8 @@ button.avatar:hover { box-shadow: 0 0 0 4px var(--hover); }
   .message-list .row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; padding: 0 12px 0 0; }
   .message-list .subject { grid-column: 1 / -1; grid-row: 2; }
   .message h2, .message pre, .attachments { margin-left: 0; }
+  .message-list.skeleton .row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .message-skeleton { padding-left: 0; }
+  .search-bone { order: 3; flex-basis: 100%; margin-left: 0; }
+  .app.skeleton .sidebar { flex-direction: row; }
 }
