@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import Icon from './Icon'
+import { MessageSkeleton } from './Skeleton'
 import type { Message } from '@/lib/types'
 
 // Blocks scripts and all remote loads (tracking pixels, remote images). Links open in a new tab.
@@ -49,7 +50,7 @@ export default function MessageView({ id, onBack, onDelete, actions, chips }: Pr
           This message could not be loaded. It may have expired.
         </p>
       )}
-      {!message && !failed && <p className="muted">Loading…</p>}
+      {!message && !failed && <MessageSkeleton />}
       {message && (
         <>
           <h2>

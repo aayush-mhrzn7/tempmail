@@ -6,6 +6,7 @@ import AuthPage, { type AuthMode } from './AuthPage'
 import Icon, { type IconName } from './Icon'
 import LabelMenu from './LabelMenu'
 import MessageView from './MessageView'
+import { AppSkeleton, ListSkeleton } from './Skeleton'
 import type { Address, Config, Inbox, Label, Summary, User } from '@/lib/types'
 
 const STORE = 'tempmail'
@@ -198,9 +199,17 @@ export default function App() {
     }
     load()
     const timer = setInterval(load, 5000)
+    // Browsers slow down timers in background tabs, so check right away when the tab is shown again.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
     }
   }, [config, address, openId, view, signedIn, reloadKey])
 
@@ -231,7 +240,7 @@ export default function App() {
   }
 
   if (!config || !inbox) {
-    return <p className={`page-status ${error ? 'error' : 'muted'}`}>{error || 'Loading…'}</p>
+    return error ? <p className="page-status error">{error}</p> : <AppSkeleton />
   }
 
   const left = Math.max(0, inbox.createdAt + config.ttlMs - now)
@@ -385,9 +394,7 @@ export default function App() {
     </button>
   )
 
-  const emptyText = !loaded
-    ? 'Loading…'
-    : q
+  const emptyText = q
       ? 'No messages match your search.'
       : view === 'starred'
         ? 'No starred messages. Stars let you give messages a special status to make them easier to find.'
@@ -640,7 +647,9 @@ export default function App() {
                 {error}
               </p>
             )}
-            {shown.length === 0 ? (
+            {!loaded ? (
+              <ListSkeleton />
+            ) : shown.length === 0 ? (
               <div className="empty">
                 <Icon name={view === 'starred' ? 'starOutline' : currentLabel ? 'labelOutline' : 'inbox'} />
                 <p>{emptyText}</p>

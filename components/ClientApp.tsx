@@ -1,11 +1,12 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import { AppSkeleton } from './Skeleton'
 
 // The app reads localStorage while it renders, so it only runs in the browser.
 const App = dynamic(() => import('./App'), {
   ssr: false,
-  loading: () => <p className="page-status muted">Loading…</p>,
+  loading: () => <AppSkeleton />,
 })
 
 export default function ClientApp() {
