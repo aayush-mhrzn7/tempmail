@@ -2,8 +2,8 @@
 
 A self-hosted disposable email service. Any address `anything@yourdomain.com` receives mail, and mail is deleted after 24 hours (`TTL_HOURS`). The web UI looks like Gmail.
 
-- **Guest mode** is the default: open the site and you get an address right away. Guest mail expires, and anyone who knows a guest address can read it.
-- **Accounts** (email + password, hashed with bcrypt) keep addresses private and save their mail until you delete it. Signing up saves your current guest address to the account. Sign-in is a JWT in an HttpOnly cookie, valid for 30 days, and each sign-in is recorded in the `sessions` table (time, IP, browser) so sign-out revokes it.
+- **Guest mode** is the default: open the site and you get an address right away. The address belongs to that browser (an HttpOnly `guest` cookie) until it expires, and nobody else can read it or take it.
+- **Accounts** (email + password, hashed with bcrypt) keep addresses on every device and save their mail until you delete it. Signing up saves your current guest address to the account. Sign-in is a JWT in an HttpOnly cookie, valid for 30 days, and each sign-in is recorded in the `sessions` table (time, IP, browser) so sign-out revokes it.
 - Search, stars, unread/read, select several messages to delete or label them, delete addresses, and **All mail** across your addresses.
 - **Labels** (accounts only): create them from the sidebar's **+** or from the **Label as** menu, apply them to one or many messages, and click one in the sidebar to see its mail.
 
@@ -98,13 +98,13 @@ npm install
 npm run dev    # http://localhost:5173, API calls go to :8000
 ```
 
-Send a test email:
+Send a test email. With `DOMAIN=example.com` in `.env`, first type `test` in **Custom name** and click **Use**: mail is only accepted for addresses someone holds.
 
 ```bash
 python3 -c "import smtplib; smtplib.SMTP('localhost', 2525).sendmail('alice@sender.com', ['test@example.com'], 'Subject: Hello\n\nIt works.')"
 ```
 
-Type `test` in **Custom name**, click **Use**, and the email shows up (with `DOMAIN=example.com` in `.env`).
+The email shows up within a few seconds.
 
 Parsing and storage checks: `cd backend && python3 test_storage.py`.
 
@@ -115,9 +115,10 @@ Parsing and storage checks: `cd backend && python3 test_storage.py`.
 | `POST /api/auth/signup`, `POST /api/auth/login` | `{ email, password }`; sets the session cookie |
 | `POST /api/auth/logout` | revokes the session |
 | `GET /api/auth/me` | `{ user }`, `null` for guests |
-| `GET/POST /api/addresses`, `DELETE /api/addresses/{address}` | the account's saved addresses (delete also deletes their mail) |
+| `POST /api/guest/addresses` | `{ address }`; gives this browser a guest address and sets the `guest` cookie; 409 if someone holds it |
+| `GET/POST /api/addresses`, `DELETE /api/addresses/{address}` | the account's saved addresses (delete also deletes their mail); POST works for free addresses and this browser's guest address |
 | `GET /api/config` | `{ domain, ttlMs }` |
-| `GET /api/inbox/{address}` | latest 100 messages; 403 if the address is saved to another account |
+| `GET /api/inbox/{address}` | latest 100 messages; 403 unless this browser or account holds the address |
 | `GET /api/messages` | latest 500 messages across your saved addresses (All mail) |
 | `DELETE /api/message/{id}` | deletes a message |
 | `GET/POST /api/labels`, `DELETE /api/labels/{id}` | the account's labels |
@@ -127,10 +128,19 @@ Parsing and storage checks: `cd backend && python3 test_storage.py`.
 | `GET /api/message/{id}/attachment/{index}` | attachment download |
 | `POST /api/ingest` | raw email from the Email Worker; needs the `x-ingest-secret` header |
 
+## Security
+
+- **Who can read what:** a guest address only from the browser that took it, a saved address only from its account. Everything else answers 403 or 404, including message ids and attachments.
+- **Mail is only stored for addresses someone holds.** Mail for any other name is refused (SMTP `550`, or a "No such mailbox" bounce from the Worker). When a guest address expires, it and its mail are deleted, so the next person to take the name starts empty.
+- **Reserved names:** `admin`, `administrator`, `postmaster`, `hostmaster`, `webmaster`, `abuse`, `root`, `security`, `ssl-admin` and similar can't be taken. Certificate authorities send domain verification mail to several of them. Add more with `RESERVED_NAMES`.
+- **Rate limits** (in memory, per client IP): 300 API requests a minute, 5 sign-ups an hour, 20 sign-ins per 15 minutes per IP and 10 per email, 30 new guest addresses an hour. Accounts can hold up to 100 addresses and 200 labels. Set `CLIENT_IP_HEADER` only when every request passes through that proxy, or clients can fake their IP.
+- **Browser protections:** writes with a foreign `Origin` are refused, cookies are HttpOnly and SameSite=Lax (Secure over HTTPS), and every response sends a Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `no-referrer` and HSTS over HTTPS.
+- `/docs`, `/redoc` and `/openapi.json` are turned off. `/api/ingest` needs the shared secret.
+
 ## Notes
 
-- Anyone can sign up. Failed sign-ins wait 1 second, but there is no lockout or rate limit yet.
-- Logs go to stdout: mail received, sign-ups, sign-ins (failed ones as warnings), sign-outs, bad ingest secrets and cleanup. Set `LOG_LEVEL=DEBUG` for more.
+- Anyone can sign up. Sign-ins are rate limited, but there is no email verification.
+- Logs go to stdout: mail received or refused, sign-ups, sign-ins (failed ones as warnings), sign-outs, cross-site requests, bad ingest secrets and cleanup. Set `LOG_LEVEL=DEBUG` for more.
 - The font is Manrope, loaded from Google Fonts. Without internet it falls back to SF Pro on Apple devices and the system font elsewhere.
 - HTML email is shown in a sandboxed iframe with a CSP that blocks scripts and remote images.
 - Messages over 5 MB are rejected. Mail for other domains is refused, and nothing is ever sent out.

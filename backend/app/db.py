@@ -4,7 +4,8 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -42,6 +43,14 @@ CREATE TABLE IF NOT EXISTS addresses (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses(user_id, created_at DESC);
+-- Guest addresses, held by one browser (the hash of its `guest` cookie) until they expire.
+CREATE TABLE IF NOT EXISTS guest_addresses (
+  address TEXT PRIMARY KEY,
+  guest_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_guest_addresses_expires ON guest_addresses(expires_at);
 
 CREATE TABLE IF NOT EXISTS labels (
   id TEXT PRIMARY KEY,
@@ -72,6 +81,23 @@ def _connect() -> sqlite3.Connection:
 
 def _now() -> int:
     return int(time.time() * 1000)
+
+
+@contextmanager
+def _write() -> Iterator[sqlite3.Connection]:
+    """A transaction that takes the write lock first, so check-then-insert can't race another thread."""
+    conn = _connect()
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
 
 
 def init() -> None:
@@ -142,13 +168,26 @@ def delete_message(message_id: str) -> None:
         conn.execute("DELETE FROM message_labels WHERE message_id = ?", (message_id,))
 
 
-def delete_older_than(cutoff_ms: int) -> int:
-    """Expire guest mail. Mail for addresses saved to an account is kept."""
-    with closing(_connect()) as conn, conn:
-        return conn.execute(
-            "DELETE FROM messages WHERE received_at < ? AND address NOT IN (SELECT address FROM addresses)",
-            (cutoff_ms,),
-        ).rowcount
+def message_addresses(message_ids: list[str]) -> dict[str, str]:
+    """Addresses of the given messages, for permission checks without loading the raw mail."""
+    if not message_ids:
+        return {}
+    marks = ",".join("?" * len(message_ids))
+    with closing(_connect()) as conn:
+        rows = conn.execute(f"SELECT id, address FROM messages WHERE id IN ({marks})", message_ids).fetchall()
+    return {r["id"]: r["address"] for r in rows}
+
+
+_UNHELD = """SELECT id FROM messages WHERE address NOT IN (SELECT address FROM addresses)
+             AND address NOT IN (SELECT address FROM guest_addresses)"""
+
+
+def delete_expired(now_ms: int | None = None) -> int:
+    """Frees expired guest addresses and deletes mail of addresses nobody holds. Saved addresses keep theirs."""
+    with _write() as conn:
+        conn.execute("DELETE FROM guest_addresses WHERE expires_at <= ?", (now_ms or _now(),))
+        conn.execute(f"DELETE FROM message_labels WHERE message_id IN ({_UNHELD})")
+        return conn.execute(f"DELETE FROM messages WHERE id IN ({_UNHELD})").rowcount
 
 
 # Users and sessions
@@ -208,14 +247,78 @@ def owner(address: str) -> str | None:
     return row["user_id"] if row else None
 
 
-def claim(address: str, user_id: str) -> bool:
-    """Saves the address to the account. False if another account already has it."""
-    with closing(_connect()) as conn, conn:
+def guest_holder(address: str) -> str | None:
+    """The guest hash holding this address, if it hasn't expired."""
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT guest_hash FROM guest_addresses WHERE address = ? AND expires_at > ?", (address.lower(), _now())
+        ).fetchone()
+    return row["guest_hash"] if row else None
+
+
+def accepts_mail(address: str) -> bool:
+    """Mail is only stored for addresses someone holds. Mail for any other name is refused."""
+    return owner(address) is not None or guest_holder(address) is not None
+
+
+def _clear_if_free(conn: sqlite3.Connection, address: str, now: int) -> None:
+    """Deletes leftovers of an address nobody holds, so a new holder never sees an earlier holder's mail."""
+    held = conn.execute(
+        "SELECT 1 FROM addresses WHERE address = ? UNION ALL SELECT 1 FROM guest_addresses WHERE address = ? AND expires_at > ?",
+        (address, address, now),
+    ).fetchone()
+    if held:
+        return
+    conn.execute("DELETE FROM message_labels WHERE message_id IN (SELECT id FROM messages WHERE address = ?)", (address,))
+    conn.execute("DELETE FROM messages WHERE address = ?", (address,))
+    conn.execute("DELETE FROM guest_addresses WHERE address = ?", (address,))
+
+
+def claim_guest(address: str, guest_hash: str, ttl_ms: int) -> dict | None:
+    """Gives a free address to this guest, or returns the one it already holds. None if someone else holds it."""
+    address, now = address.lower(), _now()
+    with _write() as conn:
+        if conn.execute("SELECT 1 FROM addresses WHERE address = ?", (address,)).fetchone():
+            return None
+        row = conn.execute(
+            "SELECT guest_hash, created_at, expires_at FROM guest_addresses WHERE address = ? AND expires_at > ?",
+            (address, now),
+        ).fetchone()
+        if row:
+            if row["guest_hash"] != guest_hash:
+                return None
+            return {"address": address, "created_at": row["created_at"], "expires_at": row["expires_at"]}
+        _clear_if_free(conn, address, now)
         conn.execute(
-            "INSERT OR IGNORE INTO addresses (address, user_id, created_at) VALUES (?, ?, ?)",
-            (address.lower(), user_id, _now()),
+            "INSERT INTO guest_addresses (address, guest_hash, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (address, guest_hash, now, now + ttl_ms),
         )
-    return owner(address) == user_id
+        return {"address": address, "created_at": now, "expires_at": now + ttl_ms}
+
+
+def claim(address: str, user_id: str, guest_hash: str | None = None) -> bool:
+    """Saves the address to the account. Works if it's free, already this account's, or held by this browser
+    as a guest (its mail moves along). False if another account or another guest holds it."""
+    address, now = address.lower(), _now()
+    with _write() as conn:
+        row = conn.execute("SELECT user_id FROM addresses WHERE address = ?", (address,)).fetchone()
+        if row:
+            return row["user_id"] == user_id
+        guest = conn.execute(
+            "SELECT guest_hash FROM guest_addresses WHERE address = ? AND expires_at > ?", (address, now)
+        ).fetchone()
+        if guest and (guest_hash is None or guest["guest_hash"] != guest_hash):
+            return False
+        if not guest:
+            _clear_if_free(conn, address, now)
+        conn.execute("DELETE FROM guest_addresses WHERE address = ?", (address,))
+        conn.execute("INSERT INTO addresses (address, user_id, created_at) VALUES (?, ?, ?)", (address, user_id, now))
+        return True
+
+
+def address_count(user_id: str) -> int:
+    with closing(_connect()) as conn:
+        return conn.execute("SELECT COUNT(*) FROM addresses WHERE user_id = ?", (user_id,)).fetchone()[0]
 
 
 def addresses(user_id: str) -> list[dict]:

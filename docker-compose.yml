@@ -8,6 +8,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TTL_HOURS: ${TTL_HOURS:-24}
       INGEST_SECRET: ${INGEST_SECRET:-}
+      # Caddy sets this to the real client IP, for rate limits and logs.
+      CLIENT_IP_HEADER: x-forwarded-for
     ports:
       - "25:2525" # incoming email
     volumes:

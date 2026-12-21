@@ -12,6 +12,8 @@ services:
       INGEST_SECRET: ${INGEST_SECRET:?Set INGEST_SECRET in .env}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TTL_HOURS: ${TTL_HOURS:-24}
+      # Every request comes through the tunnel, so Cloudflare's header is the real client IP.
+      CLIENT_IP_HEADER: cf-connecting-ip
     volumes:
       - mail-data:/data
 

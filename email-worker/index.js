@@ -19,7 +19,9 @@ export default {
     } catch (err) {
       console.error('Backend unreachable', err);
     }
-    // The sender gets a bounce, e.g. when the local app or the tunnel is not running.
+    // Only addresses someone is using get mail. Everything else bounces as an unknown mailbox.
+    if (res?.status === 404) return message.setReject('No such mailbox');
+    // The sender gets a bounce, e.g. when the app or the tunnel is not running.
     if (!res?.ok) message.setReject(`Temp mail backend unavailable (${res?.status ?? 'no response'})`);
   },
 };

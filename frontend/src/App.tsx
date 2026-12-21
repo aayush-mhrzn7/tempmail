@@ -22,10 +22,6 @@ function randomName(length = 10): string {
   return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('')
 }
 
-function newInbox(domain: string, name: string): Inbox {
-  return { address: `${name}@${domain}`.toLowerCase(), createdAt: Date.now() }
-}
-
 function savedInbox(): Inbox | null {
   try {
     return JSON.parse(localStorage.getItem(STORE) ?? 'null') as Inbox | null
@@ -34,12 +30,10 @@ function savedInbox(): Inbox | null {
   }
 }
 
-// Reuse the last guest address until it expires.
-function guestInbox(config: Config): Inbox {
+// Reuse the last guest address until it expires. The server still checks that this browser holds it.
+function savedGuestInbox(config: Config): Inbox | null {
   const saved = savedInbox()
-  return saved?.address.endsWith(`@${config.domain}`) && saved.createdAt + config.ttlMs > Date.now()
-    ? saved
-    : newInbox(config.domain, randomName())
+  return saved?.address.endsWith(`@${config.domain}`) && saved.createdAt + config.ttlMs > Date.now() ? saved : null
 }
 
 function loadSet(key: string): Set<string> {
@@ -118,18 +112,22 @@ export default function App() {
     setSelected(new Set())
   }
 
-  // Saves the address to the account first when signed in, so it is never readable by guests.
+  // The server hands out addresses: saved to the account when signed in, else held by this browser as a guest.
+  // Either way nobody else can read them.
   async function createAddress(domain: string, name: string, signedIn: boolean) {
-    const next = newInbox(domain, name)
-    if (signedIn) {
-      try {
-        await api('/api/addresses', { method: 'POST', body: { address: next.address } })
+    const address = `${name}@${domain}`.toLowerCase()
+    try {
+      if (signedIn) {
+        await api('/api/addresses', { method: 'POST', body: { address } })
         setAddresses(await api<Address[]>('/api/addresses'))
-      } catch (e) {
-        return setError(errorText(e))
+        switchTo({ address, createdAt: Date.now() })
+      } else {
+        const held = await api<{ address: string; created_at: number }>('/api/guest/addresses', { method: 'POST', body: { address } })
+        switchTo({ address: held.address, createdAt: held.created_at })
       }
+    } catch (e) {
+      setError(errorText(e))
     }
-    switchTo(next)
   }
 
   // After sign-in: load labels, then open the last used saved address, or make one.
@@ -144,12 +142,13 @@ export default function App() {
     else await createAddress(domain, randomName(), true)
   }
 
-  function becomeGuest(domain: string) {
+  async function becomeGuest(domain: string, notice = '') {
     setUser(null)
     setAddresses([])
     setLabels([])
     setMenuOpen(false)
-    switchTo(newInbox(domain, randomName()))
+    await createAddress(domain, randomName(), false)
+    if (notice) setError(notice)
   }
 
   useEffect(() => {
@@ -157,8 +156,10 @@ export default function App() {
       .then(async ([c, me]) => {
         setConfig(c)
         setUser(me.user)
+        const saved = savedGuestInbox(c)
         if (me.user) await enterAccount(c.domain)
-        else setInbox(guestInbox(c))
+        else if (saved) setInbox(saved)
+        else await createAddress(c.domain, randomName(), false)
       })
       .catch((e) => setError(errorText(e)))
   }, [])
@@ -188,10 +189,10 @@ export default function App() {
       } catch (e) {
         if (!active || !(e instanceof ApiError)) return // Network hiccup: try again on the next tick.
         if (e.status !== 401 && e.status !== 403) return
-        // 401/403: the session ended, or a guest opened an address that belongs to an account.
-        becomeGuest(config.domain)
-        setError(
-          signedIn ? 'Your session ended. Sign in again to see your saved addresses.' : 'That address belongs to an account, so you got a new one.',
+        // 401/403: the session ended, or this browser no longer holds the guest address.
+        becomeGuest(
+          config.domain,
+          signedIn ? 'Your session ended. Sign in again to see your saved addresses.' : 'That address is no longer yours, so you got a new one.',
         )
       }
     }
@@ -216,7 +217,7 @@ export default function App() {
     if (!config || !inbox || signedIn) return
     const timer = setInterval(() => {
       setNow(Date.now())
-      if (inbox.createdAt + config.ttlMs <= Date.now()) switchTo(newInbox(config.domain, randomName()))
+      if (inbox.createdAt + config.ttlMs <= Date.now()) createAddress(config.domain, randomName(), false)
     }, 30_000)
     return () => clearInterval(timer)
   }, [config, inbox, signedIn])
@@ -531,8 +532,8 @@ export default function App() {
           <div className="guest-card">
             <strong>You're in guest mode</strong>
             <p>
-              Guest mail is deleted after {ttlHours} hours, and anyone who knows the address can read it. An account keeps
-              your addresses private, saves their mail and lets you label it.
+              Guest addresses work only in this browser and are deleted with their mail after {ttlHours} hours. An account
+              keeps your addresses and their mail on every device, and lets you label it.
             </p>
             <button className="primary" onClick={() => setAuthMode('signup')}>
               Create free account

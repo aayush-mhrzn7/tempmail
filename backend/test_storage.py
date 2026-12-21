@@ -40,24 +40,43 @@ def test_parse_and_store():
     assert mail.attachment(parsed, -1) is None
 
     db.init()
+    alice = db.create_user("alice@x.com", "hash")
+    bob = db.create_user("bob@x.com", "hash")
+    assert db.create_user("alice@x.com", "hash") is None
+    assert db.claim("test@example.com", alice) and db.claim("test@example.com", alice)
     message_id = db.insert("Test@Example.com", "alice@sender.com", "Hello", raw)
     [row] = db.inbox("test@example.com")
     assert row["id"] == message_id and row["subject"] == "Hello"
     assert db.message(message_id)["raw"] == raw
 
     # Saved addresses: only one owner, their mail survives cleanup, and it shows in All mail.
-    alice = db.create_user("alice@x.com", "hash")
-    bob = db.create_user("bob@x.com", "hash")
-    assert db.create_user("alice@x.com", "hash") is None
     db.insert("guest@example.com", "s@x.com", "Guest mail", raw)
-    assert db.claim("test@example.com", alice) and db.claim("test@example.com", alice)
     assert not db.claim("test@example.com", bob)
     assert db.owner("TEST@example.com") == alice and db.owner("guest@example.com") is None
     assert [m["address"] for m in db.all_messages(alice)] == ["test@example.com"]
     assert db.all_messages(bob) == []
-    assert db.delete_older_than(0) == 0
-    assert db.delete_older_than(row["received_at"] + 10_000) == 1  # only the guest mail
+    assert db.delete_expired() == 1  # only guest@ mail: nobody holds that address
     assert len(db.inbox("test@example.com")) == 1
+
+    # Guest addresses: one browser each, never readable by a later holder, and can move to an account.
+    assert not db.accepts_mail("g1@example.com")
+    held = db.claim_guest("G1@example.com", "hash-a", 60_000)
+    assert held["address"] == "g1@example.com" and db.accepts_mail("g1@example.com")
+    assert db.claim_guest("g1@example.com", "hash-a", 60_000) == held  # same browser gets it back
+    assert db.claim_guest("g1@example.com", "hash-b", 60_000) is None  # another browser doesn't
+    assert db.guest_holder("g1@example.com") == "hash-a"
+    assert db.claim_guest("test@example.com", "hash-a", 60_000) is None  # saved to an account
+    assert not db.claim("g1@example.com", bob, "hash-b")  # another browser's guest address
+    guest_mail = db.insert("g1@example.com", "s@x.com", "For g1", raw)
+    assert db.claim("g1@example.com", bob, "hash-a")  # the holder signs up: address and mail move
+    assert db.owner("g1@example.com") == bob and db.guest_holder("g1@example.com") is None
+    assert [m["id"] for m in db.inbox("g1@example.com")] == [guest_mail]
+    db.claim_guest("g2@example.com", "hash-a", 0)  # expires at once
+    db.insert("g2@example.com", "s@x.com", "Old", raw)
+    assert db.guest_holder("g2@example.com") is None and not db.accepts_mail("g2@example.com")
+    assert db.claim_guest("g2@example.com", "hash-b", 60_000)
+    assert db.inbox("g2@example.com") == []  # the earlier holder's mail is gone
+    assert db.address_count(bob) == 1
 
     sid = db.create_session(alice, 2**62, "1.2.3.4", "test")
     assert db.session_user(sid) == {"id": alice, "email": "alice@x.com"}
