@@ -1,0 +1,28 @@
+# Backend only, reached through a Cloudflare Tunnel. No ports are opened on the server.
+# The frontend runs on Vercel and forwards /api to this backend (frontend/vercel.json).
+# Mail arrives from the Cloudflare Email Worker at /api/ingest, so port 25 is not needed.
+#   docker compose -f docker-compose.vps.yml up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      INGEST_SECRET: ${INGEST_SECRET:?Set INGEST_SECRET in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TTL_HOURS: ${TTL_HOURS:-24}
+    volumes:
+      - mail-data:/data
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --url http://app:8000
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set TUNNEL_TOKEN in .env}
+    depends_on:
+      - app
+
+volumes:
+  mail-data:
